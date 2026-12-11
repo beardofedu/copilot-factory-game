@@ -1,0 +1,11 @@
+{
+  "name": "merge-factory-octoworks",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A browser-local GitHub-flavored factory game with a Copilot robot workshop.",
+  "scripts": {
+    "test": "node --test",
+    "start": "python3 -m http.server 4173"
+  }
+}

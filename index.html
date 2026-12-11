@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#10151d" />
+    <meta
+      name="description"
+      content="Mine issues. Automate the chaos. Ship something. A cozy GitHub-flavored factory game with a Copilot robot workshop."
+    />
+    <title>Merge Factory · OctoWorks</title>
+    <link rel="icon" type="image/png" href="./assets/factory-atlas.png" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="./game.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Merge Factory home"
+        ><span class="brand-mark">⑂</span
+        ><span
+          >merge<span class="brand-light">factory</span><small>AN OCTOWORKS PRODUCTION</small></span
+        ><span class="version">v0.1</span></a
+      >
+      <div class="resources" aria-label="Factory resources">
+        <div>
+          <span class="resource-icon credits-icon">¢</span
+          ><span><small>CREDITS</small><strong id="credits">420</strong></span>
+        </div>
+        <div>
+          <span class="resource-icon research-icon">⌬</span
+          ><span><small>RESEARCH</small><strong id="research">0</strong></span>
+        </div>
+        <div>
+          <span class="resource-icon release-icon">↗</span
+          ><span
+            ><small>RELEASES</small><strong id="releases">0 <em>/ 30</em></strong></span
+          >
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="save-status" class="save-state">LOCAL SAVE</span
+        ><button
+          id="help-button"
+          class="icon-button"
+          title="Field guide"
+          aria-label="Open field guide"
+        >
+          ?</button
+        ><button
+          id="settings-button"
+          class="icon-button"
+          title="Save and settings"
+          aria-label="Open save and settings"
+        >
+          ☷
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <aside class="build-panel">
+        <div class="panel-eyebrow"><span class="live-dot"></span> FACTORY TOOLKIT</div>
+        <h1>Small commits.<br />Big machinery.</h1>
+        <p class="panel-intro">
+          Turn an infinite backlog into<br />something you can actually ship.
+        </p>
+        <div class="section-label">BUILD <span>1–7</span></div>
+        <div id="build-tools" class="build-tools"></div>
+        <div class="utility-tools">
+          <button id="select-tool" class="active" title="Inspect / Escape">
+            ↖ <span>Inspect</span><kbd>Esc</kbd></button
+          ><button id="erase-tool" title="Remove / X">× <span>Remove</span><kbd>X</kbd></button>
+        </div>
+        <div class="build-hint">
+          <span>↻</span>
+          <p>
+            <strong id="direction-label">Output facing east</strong><br /><kbd>R</kbd> rotate · drag
+            to lay belts
+          </p>
+        </div>
+        <div class="sidebar-bottom">
+          <span class="live-dot"></span> ALL SYSTEMS MOSTLY NOMINAL
+          <small>It works on this machine.</small>
+        </div>
+      </aside>
+
+      <section class="factory-section" aria-label="Factory floor">
+        <div class="floor-toolbar">
+          <div>
+            <span class="live-dot"></span> <strong>factory-floor</strong
+            ><span class="branch-badge">main</span>
+          </div>
+          <div class="simulation-controls">
+            <button id="pause-button" aria-label="Pause simulation" title="Pause / Space">Ⅱ</button
+            ><button id="speed-button" title="Simulation speed">1×</button
+            ><span class="toolbar-separator"></span
+            ><button id="zoom-out" aria-label="Zoom out">−</button><span id="zoom-label">100%</span
+            ><button id="zoom-in" aria-label="Zoom in">+</button
+            ><button id="fit-button" title="Fit factory to view" aria-label="Fit factory to view">
+              ⌖
+            </button>
+          </div>
+        </div>
+        <div class="floor-wrap" id="floor-wrap">
+          <canvas
+            id="factory"
+            tabindex="0"
+            aria-label="Interactive factory floor. Choose a building then click to place. Arrow keys move the keyboard cursor; Enter places or inspects. R rotates. Escape selects the inspect tool."
+          ></canvas>
+          <div class="floor-coordinate" id="coordinate">SECTOR 01 · THE SHIPYARD</div>
+          <div id="tool-tip" class="floor-tool-tip">Click a machine to inspect it</div>
+          <div class="floor-legend">
+            <span><i class="legend-mint"></i> Online</span
+            ><span><i class="legend-amber"></i> Needs attention</span>
+          </div>
+          <div id="paused-overlay" class="paused-overlay" hidden>
+            <span>Ⅱ</span> Factory paused <small>Your backlog is enjoying the silence.</small>
+          </div>
+          <div id="loading-overlay" class="loading-overlay">Unpacking factory artwork…</div>
+        </div>
+        <div class="floor-bottom">
+          <span
+            ><span class="live-dot"></span> <strong id="throughput">0</strong> releases / min</span
+          ><span id="floor-status">Awaiting our first “small” release.</span
+          ><span class="keyboard-hint">Scroll to zoom · right-drag to pan</span>
+        </div>
+        <div class="activity-strip">
+          <span>TERMINAL</span
+          ><code id="activity-log">› git init a slightly overengineered factory</code
+          ><span class="terminal-cursor">▌</span>
+        </div>
+      </section>
+
+      <aside class="operations-panel">
+        <div class="section-label">THE BIG PICTURE <span>01</span></div>
+        <div class="objective-card">
+          <div class="objective-tag">CURRENT MILESTONE</div>
+          <h2 id="goal-title">Hello, production.</h2>
+          <p id="goal-description">
+            Ship your first release. The starter line is connected. Try not to deploy on a Friday.
+          </p>
+          <div class="progress-track"><div id="goal-progress"></div></div>
+          <div class="objective-progress">
+            <span id="goal-count">0 / 1 release</span><span id="goal-reward">+80 credits</span>
+          </div>
+        </div>
+        <div class="production-heading">
+          <div class="section-label">PRODUCTION CHAIN</div>
+          <span>LIVE</span>
+        </div>
+        <ol class="chain-list" id="chain-list"></ol>
+        <div id="inspector" class="inspector">
+          <div class="inspector-empty">
+            <span>⌖</span><strong>A well-oiled-ish machine.</strong>
+            <p>Select something on the floor<br />to see what it’s up to.</p>
+          </div>
+        </div>
+        <button class="workshop-promo" id="workshop-promo">
+          <span class="sprite promo-sprite" data-sprite="6"></span
+          ><span
+            ><small>MEET YOUR NEW COWORKERS</small
+            ><strong>The OctoWorks workshop <span>↗</span></strong
+            ><em>Less toil. More tiny robots.</em></span
+          >
+        </button>
+      </aside>
+    </main>
+
+    <footer class="bottom-nav">
+      <div class="location">
+        <span class="brand-mark small">⑂</span><strong>THE SHIPYARD</strong
+        ><span>Level <b id="factory-level">1</b></span>
+      </div>
+      <nav aria-label="Factory panels">
+        <button id="workshop-button">
+          <span>⚙</span> OctoWorks <small id="bot-count">0 / 2</small></button
+        ><button id="research-button">
+          <span>⌬</span> Research <small id="research-available">TECH TREE</small></button
+        ><button id="goals-button">
+          <span>⚑</span> Milestones <small id="milestones-count">0 / 4</small>
+        </button>
+      </nav>
+      <span class="footer-note">automate the work. not the joy.</span>
+    </footer>
+
+    <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+    <dialog id="panel-dialog" aria-labelledby="dialog-title">
+      <div class="dialog-header">
+        <div>
+          <div class="panel-eyebrow" id="dialog-eyebrow"></div>
+          <h2 id="dialog-title"></h2>
+        </div>
+        <button id="dialog-close" class="icon-button" aria-label="Close panel">×</button>
+      </div>
+      <div id="dialog-content"></div>
+    </dialog>
+    <noscript
+      ><div class="noscript">
+        Merge Factory needs JavaScript to run the factory simulation. Enable JavaScript and reload.
+      </div></noscript
+    >
+  </body>
+</html>
