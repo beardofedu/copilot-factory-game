@@ -151,6 +151,36 @@ test('one progression tree gates bots, technology and shared workshop capacity',
   assert.ok(research(state, 'merge').error);
 });
 
+test('workshop bays are pooled across all workshops', () => {
+  const state = sandbox();
+  const first = place(state, 'workshop', 1, 1).entity;
+  const second = place(state, 'workshop', 4, 4).entity;
+  assert.equal(botCapacity(state), 4);
+  assert.ifError(upgrade(state, first.id).error);
+  assert.equal(botCapacity(state), 5);
+  state.releases = 5;
+  assert.ifError(research(state, 'capacity').error);
+  assert.equal(botCapacity(state), 9);
+  for (let i = 0; i < 9; i++) assert.ifError(buildBot(state, 'carrier', first.id).error);
+  assert.ok(buildBot(state, 'carrier', second.id).error);
+  assert.ok(remove(state, first.id).error);
+  const credits = state.credits;
+  assert.ok(remove(state, second.id).error);
+  assert.equal(state.credits, credits);
+  assert.ok(state.entities.includes(second));
+  for (const bot of state.bots.slice(5)) assert.ifError(recycleBot(state, bot.id).error);
+  assert.equal(remove(state, second.id).refund, 135);
+  assert.equal(botCapacity(state), 5);
+  assert.ok(state.bots.every((bot) => bot.home === first.id));
+
+  const capped = sandbox();
+  for (let x = 0; x < 17; x++) place(capped, 'workshop', x, 0);
+  capped.tech.push('capacity');
+  assert.equal(botCapacity(capped), 68);
+  for (let i = 0; i < 64; i++) assert.ifError(buildBot(capped, 'carrier').error);
+  assert.ok(buildBot(capped, 'carrier').error);
+});
+
 test('a courier carries stalled work across a belt gap and cannot be recalled mid-delivery', () => {
   const state = sandbox();
   place(state, 'workshop', 1, 1);
@@ -226,6 +256,88 @@ test('an unreachable courier task does not reserve and deadlock a working belt',
   assert.equal(coder.item.stage, 'issue');
 });
 
+test('a courier skips an unreachable nearest source for a reachable alternative', () => {
+  const state = sandbox();
+  place(state, 'workshop', 1, 1);
+  const unreachable = place(state, 'belt', 4, 3).entity;
+  place(state, 'ci', 4, 2);
+  place(state, 'ci', 4, 4);
+  place(state, 'ci', 3, 3);
+  place(state, 'coder', 5, 3);
+  const source = place(state, 'belt', 9, 8).entity;
+  place(state, 'coder', 11, 8);
+  withItem(state, unreachable, 'issue');
+  withItem(state, source, 'issue');
+  unreachable.ready = source.ready = true;
+  unreachable.wait = source.wait = 5;
+  const bot = addBot(state, 'carrier');
+  tick(state, 0.1);
+  assert.equal(bot.task.kind, 'pickup');
+  assert.equal(bot.task.source, source.id);
+});
+
+test('a carrying courier skips unreachable stations and retries after a layout change', () => {
+  const state = sandbox();
+  place(state, 'workshop', 1, 1);
+  const blockedCoder = place(state, 'coder', 4, 3).entity;
+  for (const [x, y] of [[4, 2], [4, 4], [3, 3], [5, 3]]) place(state, 'ci', x, y);
+  const accessibleCoder = place(state, 'coder', 9, 7).entity;
+  const bot = addBot(state, 'carrier');
+  bot.payload = item(state, 'issue');
+  const packageId = bot.payload.id;
+  tick(state, 0.1);
+  assert.equal(bot.task.destination, accessibleCoder.id);
+  run(state, 20);
+  assert.equal(accessibleCoder.item.id, packageId);
+  assert.equal(bot.payload, null);
+
+  bot.payload = item(state, 'issue');
+  const secondPackageId = bot.payload.id;
+  tick(state, 0.1);
+  assert.equal(bot.task, null);
+  assert.ifError(remove(state, at(state, 3, 3).id).error);
+  run(state, 20);
+  assert.equal(blockedCoder.item.id, secondPackageId);
+  assert.equal(bot.payload, null);
+});
+
+test('fixers and mergers skip unreachable blockers when assigning work', () => {
+  const state = sandbox();
+  state.tech.push('repair', 'merge');
+  place(state, 'workshop', 1, 1);
+  const unreachableFix = place(state, 'review', 4, 3).entity;
+  const unreachableMerge = place(state, 'review', 4, 8).entity;
+  for (const y of [2, 4, 7, 9]) place(state, 'ci', 4, y);
+  place(state, 'ci', 3, 3);
+  place(state, 'ci', 5, 3);
+  place(state, 'ci', 3, 8);
+  place(state, 'ci', 5, 8);
+  const fix = place(state, 'review', 10, 3).entity;
+  const merge = place(state, 'review', 10, 8).entity;
+  withItem(state, unreachableFix, 'code', { bug: true });
+  withItem(state, unreachableMerge, 'code', { conflict: true });
+  withItem(state, fix, 'code', { bug: true });
+  withItem(state, merge, 'code', { conflict: true });
+  const fixer = addBot(state, 'fixer');
+  const merger = addBot(state, 'merger');
+  tick(state, 0.1);
+  assert.equal(fixer.task.destination, fix.id);
+  assert.equal(merger.task.destination, merge.id);
+});
+
+test('a specialist can reach a blocker on an adjacent machine tile', () => {
+  const state = sandbox();
+  state.tech.push('repair');
+  place(state, 'workshop', 1, 1);
+  const review = place(state, 'review', 2, 2).entity;
+  withItem(state, review, 'code', { bug: true });
+  const bot = addBot(state, 'fixer');
+  tick(state, 0.1);
+  assert.equal(bot.task.destination, review.id);
+  run(state, 2);
+  assert.equal(review.item.bug, false);
+});
+
 test('review bots increase review throughput at a gate', () => {
   const state = sandbox();
   state.tech.push('review-bots');
@@ -238,6 +350,74 @@ test('review bots increase review throughput at a gate', () => {
   run(state, duration(state, review) / 1.7 + 0.2);
   assert.equal(review.ready, true);
   assert.equal(review.item.stage, 'reviewed');
+});
+
+test('reviewers route around occupied south parking and speed up review', () => {
+  const state = sandbox();
+  place(state, 'workshop', 1, 1);
+  state.tech.push('review-bots');
+  const review = place(state, 'review', 6, 6).entity;
+  place(state, 'ci', 6, 7);
+  const bot = addBot(state, 'reviewer');
+  run(state, 10);
+  assert.equal(bot.task.kind, 'review');
+  assert.notDeepEqual(bot.task.parking, { x: review.x, y: review.y });
+  assert.equal(Math.abs(bot.task.parking.x - review.x) + Math.abs(bot.task.parking.y - review.y), 1);
+  assert.notDeepEqual(bot.task.parking, { x: review.x, y: review.y + 1 });
+  const parking = { ...bot.task.parking };
+  run(state, 0.5);
+  assert.deepEqual(bot.task.parking, parking);
+  withItem(state, review, 'code');
+  run(state, duration(state, review) / 1.7 + 0.2);
+  assert.equal(review.ready, true);
+});
+
+test('courier replans when a new machine blocks its current waypoint', () => {
+  for (const ticksBeforeBlock of [1, 3]) {
+    const state = sandbox();
+    place(state, 'workshop', 1, 1);
+    const source = place(state, 'belt', 6, 1).entity;
+    const coder = place(state, 'coder', 8, 1).entity;
+    withItem(state, source, 'issue');
+    source.ready = true;
+    source.wait = 5;
+    const bot = addBot(state, 'carrier');
+    for (let i = 0; i < ticksBeforeBlock; i++) tick(state, 0.1);
+    assert.ok(bot.waypoint);
+    const blockedWaypoint = { ...bot.waypoint };
+    assert.ifError(place(state, 'ci', blockedWaypoint.x, blockedWaypoint.y).error);
+    tick(state, 0.1);
+    assert.ok(bot.x < blockedWaypoint.x);
+    run(state, 20);
+    assert.equal(state.stats.carried, 1);
+    assert.equal(coder.item.stage, 'code');
+  }
+});
+
+test('courier task invalidation preserves a safe waypoint while replanning', () => {
+  const state = sandbox();
+  place(state, 'workshop', 1, 1);
+  const staleSource = place(state, 'belt', 4, 1).entity;
+  place(state, 'coder', 6, 1);
+  const alternate = place(state, 'belt', 1, 7).entity;
+  const coder = place(state, 'coder', 1, 9).entity;
+  withItem(state, staleSource, 'issue');
+  withItem(state, alternate, 'issue');
+  staleSource.ready = alternate.ready = true;
+  staleSource.wait = alternate.wait = 5;
+  const bot = addBot(state, 'carrier');
+  tick(state, 0.1);
+  assert.equal(bot.task.source, staleSource.id);
+  const staleWaypoint = { ...bot.waypoint };
+  staleSource.item = null;
+  staleSource.ready = false;
+  assert.ifError(place(state, 'ci', staleWaypoint.x, staleWaypoint.y).error);
+  tick(state, 0.1);
+  assert.equal(bot.task.source, alternate.id);
+  assert.ok(bot.x < staleWaypoint.x);
+  run(state, 20);
+  assert.equal(state.stats.carried, 1);
+  assert.equal(coder.item.stage, 'code');
 });
 
 test('a courier can deliver to a gate attended by a review bot', () => {

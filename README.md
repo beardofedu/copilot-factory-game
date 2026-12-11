@@ -33,7 +33,8 @@ if the next tile is missing, full, or incompatible.
 - Select a machine from the toolkit, then click an empty tile to build it.
 - Drag to lay multiple belts; rotate their output to make corners.
 - Inspect machines to rotate or upgrade them. Each upgrade adds 30% base speed.
-- Remove empty machines for a 75% refund. Workshops with bots cannot be removed.
+- Remove empty machines for a 75% refund. Workshops housing bots, or needed to
+  retain enough shared bot bays, cannot be removed.
 - Every release earns **45 credits and 2 research points**.
 - After release 3, bugs can block production; after release 8, merge conflicts
   can too. Inspect amber machines for a **free manual fix**, or automate fixes

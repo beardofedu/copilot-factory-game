@@ -283,6 +283,12 @@ export function remove(state, id) {
   if (!entity) return { error: 'That machine has already been removed.' };
   if (state.bots.some((bot) => bot.home === id))
     return { error: 'This workshop has bots. Keep their home intact.' };
+  if (
+    entity.type === 'workshop' &&
+    state.bots.length >
+      botCapacity(state) - entity.level - 1 - (state.tech.includes('capacity') ? 2 : 0)
+  )
+    return { error: 'Removing this workshop would leave too few bot bays.' };
   if (entity.item) return { error: 'Wait for this machine to empty before removing it.' };
   const refund = Math.floor(BUILDINGS[entity.type].cost * 0.75);
   state.credits += refund;
@@ -356,6 +362,7 @@ export function deployBot(state, id) {
     bot.x = home.x;
     bot.y = Math.min(HEIGHT - 1, home.y + 1);
     bot.waypoint = null;
+    delete bot.previous;
   }
   return { bot };
 }
@@ -422,7 +429,101 @@ function clear(entity) {
 function distance(a, b) {
   return Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 }
-function targetMachine(state, item, source) {
+function createPathing(state) {
+  const obstacles = new Set(
+    state.entities
+      .filter((e) => e.type !== 'belt')
+      .map((e) => `${e.x},${e.y}`),
+  );
+  const components = Array.from({ length: HEIGHT }, () => Array(WIDTH).fill(-1));
+  let component = 0;
+  for (let y = 0; y < HEIGHT; y++) {
+    for (let x = 0; x < WIDTH; x++) {
+      if (obstacles.has(`${x},${y}`) || components[y][x] !== -1) continue;
+      const queue = [{ x, y }];
+      components[y][x] = component;
+      for (let i = 0; i < queue.length; i++) {
+        const current = queue[i];
+        for (const [ox, oy] of DIRECTIONS) {
+          const nx = current.x + ox;
+          const ny = current.y + oy;
+          if (
+            nx < 0 ||
+            ny < 0 ||
+            nx >= WIDTH ||
+            ny >= HEIGHT ||
+            obstacles.has(`${nx},${ny}`) ||
+            components[ny][nx] !== -1
+          )
+            continue;
+          components[ny][nx] = component;
+          queue.push({ x: nx, y: ny });
+        }
+      }
+      component++;
+    }
+  }
+  return { components };
+}
+
+function canReach(pathing, from, target) {
+  const tx = target.x;
+  const ty = target.y;
+  if (Math.hypot(tx - from.x, ty - from.y) <= 0.08) return true;
+  const components = pathing.components;
+  const startX = Math.round(from.x);
+  const startY = Math.round(from.y);
+  if (target.id !== undefined && Math.abs(startX - tx) + Math.abs(startY - ty) === 1)
+    return true;
+  const start = new Set();
+  const end = new Set();
+  const addAdjacentComponents = (x, y, set) => {
+    if (x >= 0 && y >= 0 && x < WIDTH && y < HEIGHT && components[y][x] !== -1) {
+      set.add(components[y][x]);
+      return;
+    }
+    for (const [dx, dy] of DIRECTIONS) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx >= 0 && ny >= 0 && nx < WIDTH && ny < HEIGHT && components[ny][nx] !== -1)
+        set.add(components[ny][nx]);
+    }
+  };
+  addAdjacentComponents(startX, startY, start);
+  addAdjacentComponents(tx, ty, end);
+  return [...start].some((id) => end.has(id));
+}
+
+function reviewerParkingSpot(pathing, bot, gate) {
+  return DIRECTIONS.map(([dx, dy]) => ({ x: gate.x + dx, y: gate.y + dy }))
+    .filter(
+      (spot) =>
+        spot.x >= 0 &&
+        spot.y >= 0 &&
+        spot.x < WIDTH &&
+        spot.y < HEIGHT &&
+        pathing.components[spot.y][spot.x] !== -1 &&
+        canReach(pathing, bot, spot),
+    )
+    .sort((a, b) => distance(a, bot) - distance(b, bot))[0];
+}
+
+function validReviewerParkingSpot(pathing, bot, gate, spot) {
+  return (
+    spot &&
+    Number.isInteger(spot.x) &&
+    Number.isInteger(spot.y) &&
+    spot.x >= 0 &&
+    spot.y >= 0 &&
+    spot.x < WIDTH &&
+    spot.y < HEIGHT &&
+    distance(spot, gate) === 1 &&
+    pathing.components[spot.y][spot.x] !== -1 &&
+    canReach(pathing, bot, spot)
+  );
+}
+
+function targetMachine(state, pathing, item, source, from = source) {
   const reserved = new Set(
     state.bots
       .filter((b) => b.deployed && (b.task?.kind === 'pickup' || b.task?.kind === 'deliver'))
@@ -430,7 +531,12 @@ function targetMachine(state, item, source) {
   );
   return state.entities
     .filter(
-      (e) => e.id !== source?.id && e.type !== 'belt' && accepts(e, item) && !reserved.has(e.id),
+      (e) =>
+        e.id !== source?.id &&
+        e.type !== 'belt' &&
+        accepts(e, item) &&
+        !reserved.has(e.id) &&
+        canReach(pathing, from, e),
     )
     .sort((a, b) => distance(a, source) - distance(b, source))[0];
 }
@@ -445,17 +551,29 @@ function moveBot(state, bot, target, dt) {
   if (Math.hypot(dx, dy) <= 0.08) {
     bot.x = tx;
     bot.y = ty;
+    bot.waypoint = null;
+    delete bot.previous;
     return true;
   }
   const sx = Math.round(bot.x);
   const sy = Math.round(bot.y);
+  const obstacles = new Set(
+    state.entities
+      .filter((e) => e.type !== 'belt' && e.id !== target.id)
+      .map((e) => `${e.x},${e.y}`),
+  );
+  if (bot.waypoint && obstacles.has(`${bot.waypoint.x},${bot.waypoint.y}`)) {
+    if (!bot.previous || obstacles.has(`${bot.previous.x},${bot.previous.y}`)) return null;
+    if (Math.hypot(bot.x - bot.previous.x, bot.y - bot.previous.y) <= 0.02) {
+      bot.waypoint = null;
+      delete bot.previous;
+    } else {
+      bot.waypoint = bot.previous;
+      delete bot.previous;
+    }
+  }
   let next = { x: tx, y: ty };
   if (Math.abs(bot.x - sx) < 0.02 && Math.abs(bot.y - sy) < 0.02) {
-    const obstacles = new Set(
-      state.entities
-        .filter((e) => e.type !== 'belt' && e.id !== target.id)
-        .map((e) => `${e.x},${e.y}`),
-    );
     const queue = [{ x: sx, y: sy, first: null }];
     const seen = new Set([`${sx},${sy}`]);
     let found = null;
@@ -478,12 +596,15 @@ function moveBot(state, bot, target, dt) {
     if (!found?.first) return null;
     next = found.first;
     bot.waypoint = next;
+    bot.previous = { x: sx, y: sy };
   } else if (bot.waypoint) next = bot.waypoint;
+  else next = { x: sx, y: sy };
   const length = Math.hypot(next.x - bot.x, next.y - bot.y);
   if (length <= speed) {
     bot.x = next.x;
     bot.y = next.y;
     bot.waypoint = null;
+    delete bot.previous;
   } else {
     bot.x += ((next.x - bot.x) / length) * speed;
     bot.y += ((next.y - bot.y) / length) * speed;
@@ -492,6 +613,8 @@ function moveBot(state, bot, target, dt) {
 }
 
 function updateBots(state, dt, events) {
+  if (!state.bots.some((bot) => bot.deployed)) return;
+  const pathing = createPathing(state);
   for (const bot of state.bots) {
     if (!bot.deployed) continue;
     if (bot.payload && bot.task?.kind !== 'deliver') bot.task = null;
@@ -499,32 +622,48 @@ function updateBots(state, dt, events) {
       const target = state.entities.find(
         (e) => e.id === (bot.task.kind === 'pickup' ? bot.task.source : bot.task.destination),
       );
+      const pickupDestination =
+        bot.task.kind === 'pickup'
+          ? state.entities.find((e) => e.id === bot.task.destination)
+          : null;
       const invalid =
         !target ||
+        (bot.task.kind === 'review' && target.type !== 'review') ||
         (bot.task.kind === 'pickup' && (!target.item || !target.ready)) ||
+        (bot.task.kind === 'pickup' &&
+          (!canReach(pathing, bot, target) ||
+            !pickupDestination ||
+            !canReach(pathing, target, pickupDestination))) ||
         (bot.task.kind === 'deliver' && !accepts(target, bot.payload)) ||
         (bot.task.kind === 'fix' && !target.item?.bug) ||
-        (bot.task.kind === 'merge' && !target.item?.conflict);
+        (bot.task.kind === 'merge' && !target.item?.conflict) ||
+        (bot.task.kind !== 'pickup' && !canReach(pathing, bot, target));
       if (invalid) {
         bot.task = null;
         bot.work = 0;
-        bot.waypoint = null;
       }
     }
     if (!bot.task) {
       bot.work = 0;
       if (bot.payload) {
-        const destination = targetMachine(state, bot.payload, bot);
+        const destination = targetMachine(state, pathing, bot.payload, bot);
         if (destination) bot.task = { kind: 'deliver', destination: destination.id };
       } else if (bot.type === 'carrier') {
         const reserved = new Set(
           state.bots.filter((b) => b.task?.kind === 'pickup').map((b) => b.task.source),
         );
         const sources = state.entities
-          .filter((e) => e.item && e.ready && e.wait > 1 && !reserved.has(e.id))
+          .filter(
+            (e) =>
+              e.item &&
+              e.ready &&
+              e.wait > 1 &&
+              !reserved.has(e.id) &&
+              canReach(pathing, bot, e),
+          )
           .sort((a, b) => distance(a, bot) - distance(b, bot));
         for (const source of sources) {
-          const destination = targetMachine(state, source.item, source);
+          const destination = targetMachine(state, pathing, source.item, source, source);
           if (destination) {
             bot.task = { kind: 'pickup', source: source.id, destination: destination.id };
             break;
@@ -540,7 +679,8 @@ function updateBots(state, dt, events) {
             (e) =>
               e.type !== 'belt' &&
               e.item?.[kind === 'fix' ? 'bug' : 'conflict'] &&
-              !reserved.has(e.id),
+              !reserved.has(e.id) &&
+              canReach(pathing, bot, e),
           )
           .sort((a, b) => distance(a, bot) - distance(b, bot))[0];
         if (target) bot.task = { kind, destination: target.id };
@@ -548,10 +688,16 @@ function updateBots(state, dt, events) {
         const reserved = new Set(
           state.bots.filter((b) => b.task?.kind === 'review').map((b) => b.task.destination),
         );
-        const target = state.entities
+        const gates = state.entities
           .filter((e) => e.type === 'review' && !reserved.has(e.id))
-          .sort((a, b) => distance(a, bot) - distance(b, bot))[0];
-        if (target) bot.task = { kind: 'review', destination: target.id };
+          .sort((a, b) => distance(a, bot) - distance(b, bot));
+        for (const gate of gates) {
+          const parking = reviewerParkingSpot(pathing, bot, gate);
+          if (parking) {
+            bot.task = { kind: 'review', destination: gate.id, parking };
+            break;
+          }
+        }
       }
     }
     if (!bot.task) continue;
@@ -560,13 +706,24 @@ function updateBots(state, dt, events) {
       (e) => e.id === (task.kind === 'pickup' ? task.source : task.destination),
     );
     // Review bots stand alongside a gate instead of obscuring its machinery.
-    const destination =
-      task.kind === 'review' ? { ...target, y: Math.min(HEIGHT - 1, target.y + 1) } : target;
+    let destination = target;
+    if (task.kind === 'review') {
+      if (!validReviewerParkingSpot(pathing, bot, target, task.parking))
+        task.parking = reviewerParkingSpot(pathing, bot, target);
+      destination = task.parking;
+    }
+    if (!destination) {
+      bot.task = null;
+      bot.work = 0;
+      bot.waypoint = null;
+      continue;
+    }
     const arrived = moveBot(state, bot, destination, dt);
     if (arrived === null) {
       bot.task = null;
       bot.work = 0;
       bot.waypoint = null;
+      delete bot.previous;
       continue;
     }
     if (!arrived) continue;
@@ -846,6 +1003,7 @@ export function deserialize(text) {
     // Transient reservations are rebuilt; carried packages remain owned by the bot.
     b.task = null;
     delete b.waypoint;
+    delete b.previous;
     b.x = Math.round(b.x);
     b.y = Math.min(HEIGHT - 1, Math.round(b.y));
   }

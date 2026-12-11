@@ -196,8 +196,8 @@ function act(x, y, quiet = false) {
   if (tool === 'select') {
     selected = entity?.id ?? null;
     updateInspector(true);
-    if (entity?.type === 'workshop') openPanel('workshop');
-    else if (entity && matchMedia('(max-width: 1050px)').matches) openPanel('inspect');
+    if (entity && matchMedia('(max-width: 1050px)').matches) openPanel('inspect');
+    else if (entity?.type === 'workshop') openPanel('workshop');
     return;
   }
   const result =
