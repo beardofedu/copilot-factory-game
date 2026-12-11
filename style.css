@@ -1696,6 +1696,18 @@ dialog::backdrop {
 .build-tool > span:nth-child(2) {
   min-width: 0;
 }
+@media (min-width: 681px) {
+  .build-tool > span:nth-child(2) {
+    flex: 1;
+    overflow: hidden;
+  }
+  .build-tool .tool-name,
+  .build-tool .tool-detail {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 @media (max-width: 680px) {
   .roster-row {
     flex-wrap: wrap;
